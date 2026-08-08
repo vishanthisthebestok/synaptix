@@ -33,6 +33,7 @@ export default function Files() {
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [showModal, setShowModal] = useState(false);
+  const [uploadError, setUploadError] = useState("");
 
   useEffect(() => {
     const saved = localStorage.getItem("synaptix_files");
@@ -46,29 +47,76 @@ export default function Files() {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem("synaptix_files", JSON.stringify(files));
+    // Persist to localStorage; catch QuotaExceededError if files are too large
+    try {
+      localStorage.setItem("synaptix_files", JSON.stringify(files));
+    } catch (e) {
+      console.warn("localStorage quota exceeded — file content not persisted", e);
+    }
   }, [files]);
 
   const handleUpload = (e) => {
     e.preventDefault();
+    setUploadError("");
     const fileInput = e.target.querySelector('input[type="file"]');
-    if (fileInput?.files.length > 0) {
-      const file = fileInput.files[0];
+    if (!fileInput?.files.length) return;
+
+    const file = fileInput.files[0];
+    const MAX_STORE_BYTES = 4 * 1024 * 1024; // 4 MB — localStorage safe limit
+
+    const category =
+      file.type?.startsWith("image/") ? "Images"
+      : (file.name.endsWith(".json") || file.name.endsWith(".js") || file.name.endsWith(".ts") || file.name.endsWith(".tsx")) ? "Code"
+      : "Documents";
+
+    if (file.size > MAX_STORE_BYTES) {
+      // File too large to store content — save metadata only
       const newFile = {
         id: Date.now(),
         name: file.name,
         size: file.size,
-        type: file.type || "file",
-        category: file.type.startsWith("image/") ? "Images" : file.name.endsWith(".json") || file.name.endsWith(".js") ? "Code" : "Documents",
+        type: file.type || "application/octet-stream",
+        category,
         uploadedAt: new Date().toISOString(),
+        dataUrl: null,
       };
-      setFiles([newFile, ...files]);
+      setFiles((prev) => [newFile, ...prev]);
       setShowModal(false);
+      setUploadError(`"${file.name}" is over 4 MB — metadata saved but download unavailable.`);
+      return;
     }
+
+    // Read file content so it can be downloaded later
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const newFile = {
+        id: Date.now(),
+        name: file.name,
+        size: file.size,
+        type: file.type || "application/octet-stream",
+        category,
+        uploadedAt: new Date().toISOString(),
+        dataUrl: ev.target.result,
+      };
+      setFiles((prev) => [newFile, ...prev]);
+      setShowModal(false);
+    };
+    reader.onerror = () => setUploadError("Failed to read file. Please try again.");
+    reader.readAsDataURL(file);
   };
 
   const handleDelete = (id) => {
     setFiles(files.filter((f) => f.id !== id));
+  };
+
+  const handleDownload = (file) => {
+    if (!file.dataUrl) return;
+    const a = document.createElement("a");
+    a.href = file.dataUrl;
+    a.download = file.name;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
   };
 
   const formatFileSize = (bytes) => {
@@ -186,6 +234,18 @@ export default function Files() {
 
               <div className="flex items-center gap-2">
                 <button
+                  onClick={() => handleDownload(file)}
+                  disabled={!file.dataUrl}
+                  className={`p-2 rounded-xl transition-colors shrink-0 ${
+                    file.dataUrl
+                      ? "text-slate-400 hover:text-cyan-400 hover:bg-cyan-500/10"
+                      : "text-slate-700 cursor-not-allowed"
+                  }`}
+                  title={file.dataUrl ? "Download File" : "File content not stored (>4 MB)"}
+                >
+                  <Download className="w-4 h-4" />
+                </button>
+                <button
                   onClick={() => handleDelete(file.id)}
                   className="p-2 text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 rounded-xl transition-colors shrink-0"
                   title="Delete File"
@@ -207,6 +267,9 @@ export default function Files() {
             className="bg-slate-900 border border-slate-800 rounded-2xl p-6 w-full max-w-md shadow-2xl"
           >
             <h2 className="text-xl font-bold text-slate-100 mb-4">Upload File</h2>
+            {uploadError && (
+              <p className="text-xs text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-xl px-3 py-2">{uploadError}</p>
+            )}
             <form onSubmit={handleUpload} className="space-y-4">
               <div className="border-2 border-dashed border-slate-700 hover:border-cyan-500/60 rounded-2xl p-8 text-center bg-slate-950/40 transition-colors">
                 <Upload className="w-8 h-8 text-cyan-400 mx-auto mb-2" />
